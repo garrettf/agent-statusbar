@@ -1,6 +1,6 @@
 import Foundation
 
-enum AgentProvider: String, CaseIterable, Identifiable, Sendable {
+enum AgentProvider: String, CaseIterable, Identifiable, Sendable, Codable {
     case claude
     case codex
     case gemini
@@ -24,7 +24,7 @@ enum AgentProvider: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-struct QuotaWindow: Sendable, Equatable {
+struct QuotaWindow: Sendable, Equatable, Codable {
     /// Remaining percentage in 0...100.
     let remainingPercent: Int
     /// Next reset timestamp, if known.
@@ -46,7 +46,7 @@ struct QuotaWindow: Sendable, Equatable {
     }
 }
 
-enum AgentRunState: Sendable, Equatable {
+enum AgentRunState: Sendable, Equatable, Codable {
     case idle
     case running(startedAt: Date, ownerBundleID: String?)
     case waitingApproval(startedAt: Date, ownerBundleID: String?)
@@ -60,7 +60,7 @@ enum AgentRunState: Sendable, Equatable {
     }
 }
 
-struct ProviderSnapshot: Identifiable, Sendable, Equatable {
+struct ProviderSnapshot: Identifiable, Sendable, Equatable, Codable {
     let provider: AgentProvider
     var fiveHour: QuotaWindow?
     var weekly: QuotaWindow?

@@ -11,18 +11,33 @@ final class ProviderStore {
     var isRefreshing: Bool = false
     var lastQuotaSync: Date?
     var lastFetchError: String?
+    var refreshIntervalSeconds: TimeInterval
 
     private let fetcher = CodexBarQuotaFetcher()
     private var hookServer: LocalHookServer?
     private var codexTracker: CodexAppServerTracker?
     private var quotaTimer: Timer?
-    private var claudeSessionStarts: [String: (startedAt: Date, ownerBundleID: String?)] = [:]
-    private var antigravitySessionStarts: [String: (startedAt: Date, ownerBundleID: String?)] = [:]
+    private var claudeSessionStarts: [String: SessionStartRecord] = [:]
+    private var antigravitySessionStarts: [String: SessionStartRecord] = [:]
 
     init() {
-        let now = Date()
-        self.snapshots = AgentProvider.allCases.map {
-            ProviderSnapshot(provider: $0, fiveHour: nil, weekly: nil, runState: .idle, lastUpdated: now)
+        self.refreshIntervalSeconds = StatePersistence.loadRefreshInterval()
+
+        if let restored = StatePersistence.loadState() {
+            // Preserve canonical provider order while restoring persisted quotas & run states.
+            let byProvider = Dictionary(uniqueKeysWithValues: restored.snapshots.map { ($0.provider, $0) })
+            let now = Date()
+            self.snapshots = AgentProvider.allCases.map { provider in
+                byProvider[provider] ?? ProviderSnapshot(provider: provider, fiveHour: nil, weekly: nil, runState: .idle, lastUpdated: now)
+            }
+            self.lastQuotaSync = restored.lastQuotaSync
+            self.claudeSessionStarts = restored.claudeSessionStarts
+            self.antigravitySessionStarts = restored.antigravitySessionStarts
+        } else {
+            let now = Date()
+            self.snapshots = AgentProvider.allCases.map {
+                ProviderSnapshot(provider: $0, fiveHour: nil, weekly: nil, runState: .idle, lastUpdated: now)
+            }
         }
     }
 
@@ -36,6 +51,14 @@ final class ProviderStore {
             if case .finishedUnread = $0.runState { return true }
             return false
         }
+    }
+
+    var formattedRefreshInterval: String {
+        let secs = Int(refreshIntervalSeconds)
+        if secs % 60 == 0 {
+            return "\(secs / 60)m"
+        }
+        return "\(secs)s"
     }
 
     /// On built-in notch screens, show all 3 providers.
@@ -54,17 +77,38 @@ final class ProviderStore {
         startHookServer()
         startCodexTracker()
         Task { await refreshQuotas() }
-        quotaTimer = Timer.scheduledTimer(withTimeInterval: 90, repeats: true) { [weak self] _ in
+        rescheduleQuotaTimer()
+    }
+
+    func stop() {
+        persistState()
+        quotaTimer?.invalidate()
+        hookServer?.stop()
+        codexTracker?.stop()
+    }
+
+    func cycleRefreshInterval() {
+        let presets = StatePersistence.refreshIntervalPresets
+        if let idx = presets.firstIndex(of: refreshIntervalSeconds) {
+            setRefreshInterval(presets[(idx + 1) % presets.count])
+        } else {
+            setRefreshInterval(presets.first(where: { $0 > refreshIntervalSeconds }) ?? presets[0])
+        }
+    }
+
+    func setRefreshInterval(_ seconds: TimeInterval) {
+        refreshIntervalSeconds = max(10, seconds)
+        StatePersistence.saveRefreshInterval(refreshIntervalSeconds)
+        rescheduleQuotaTimer()
+    }
+
+    private func rescheduleQuotaTimer() {
+        quotaTimer?.invalidate()
+        quotaTimer = Timer.scheduledTimer(withTimeInterval: refreshIntervalSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 await self?.refreshQuotas()
             }
         }
-    }
-
-    func stop() {
-        quotaTimer?.invalidate()
-        hookServer?.stop()
-        codexTracker?.stop()
     }
 
     /// Fetches all 3 providers in parallel so Codex (~1s) and Gemini (~2s) paint immediately
@@ -101,6 +145,7 @@ final class ProviderStore {
         }
 
         isRefreshing = false
+        persistState()
     }
 
     private func apply(quota: ProviderQuotaResult) {
@@ -125,7 +170,14 @@ final class ProviderStore {
     private func startCodexTracker() {
         let tracker = CodexAppServerTracker { [weak self] newState in
             Task { @MainActor in
-                self?.updateRunState(for: .codex, to: newState)
+                guard let self else { return }
+                // Preserve a persisted unread badge if Codex hydration reports idle on launch.
+                if case .idle = newState,
+                   let current = self.snapshots.first(where: { $0.provider == .codex })?.runState,
+                   case .finishedUnread = current {
+                    return
+                }
+                self.updateRunState(for: .codex, to: newState)
             }
         }
         tracker.start()
@@ -140,7 +192,7 @@ final class ProviderStore {
         case .claude:
             switch event.eventName {
             case "UserPromptSubmit":
-                claudeSessionStarts[event.sessionID] = (now, frontmostBundleID)
+                claudeSessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
                 updateRunState(for: .claude, to: .running(startedAt: now, ownerBundleID: frontmostBundleID))
             case "Notification":
                 let info = claudeSessionStarts[event.sessionID]
@@ -151,7 +203,6 @@ final class ProviderStore {
             case "Stop":
                 let info = claudeSessionStarts.removeValue(forKey: event.sessionID)
                 let duration = info.map { now.timeIntervalSince($0.startedAt) } ?? 0
-                // If user is already focused on the owning app, mark idle directly; otherwise mark finishedUnread.
                 if let owner = info?.ownerBundleID, owner == frontmostBundleID {
                     updateRunState(for: .claude, to: .idle)
                 } else {
@@ -170,7 +221,7 @@ final class ProviderStore {
             switch event.eventName {
             case "PreInvocation":
                 if antigravitySessionStarts[event.sessionID] == nil {
-                    antigravitySessionStarts[event.sessionID] = (now, frontmostBundleID)
+                    antigravitySessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
                 }
                 let info = antigravitySessionStarts[event.sessionID]
                 updateRunState(
@@ -200,19 +251,33 @@ final class ProviderStore {
     private func updateRunState(for provider: AgentProvider, to state: AgentRunState) {
         guard let idx = snapshots.firstIndex(where: { $0.provider == provider }) else { return }
         snapshots[idx].runState = state
+        persistState()
+    }
+
+    private func persistState() {
+        let state = PersistedAppState(
+            snapshots: snapshots,
+            lastQuotaSync: lastQuotaSync,
+            claudeSessionStarts: claudeSessionStarts,
+            antigravitySessionStarts: antigravitySessionStarts
+        )
+        StatePersistence.saveState(state)
     }
 
     // MARK: - Focus & Unread Clearing
 
     func handleApplicationActivated(bundleID: String?) {
         guard let bundleID else { return }
+        var changed = false
         for idx in snapshots.indices {
             if case .finishedUnread(_, _, let owner) = snapshots[idx].runState {
                 if owner == nil || owner == bundleID {
                     snapshots[idx].runState = .idle
+                    changed = true
                 }
             }
         }
+        if changed { persistState() }
     }
 
     func activateOrMarkRead(provider: AgentProvider) {
@@ -224,6 +289,7 @@ final class ProviderStore {
         case .finishedUnread(_, _, let owner):
             bundleToActivate = owner
             snapshots[idx].runState = .idle
+            persistState()
         case .idle:
             bundleToActivate = nil
         }
@@ -241,5 +307,6 @@ final class ProviderStore {
                 snapshots[idx].runState = .idle
             }
         }
+        persistState()
     }
 }

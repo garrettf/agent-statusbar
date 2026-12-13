@@ -51,6 +51,13 @@ struct CompactMatrixPopoverView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Color.white.opacity(0.65))
                     }
+                    Button("every \(store.formattedRefreshInterval)") {
+                        store.cycleRefreshInterval()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .help("Click to cycle refresh interval (30s / 60s / 90s / 2m / 5m)")
+
                     Button(store.isRefreshing ? "syncing…" : "↻") {
                         Task { await store.refreshQuotas() }
                     }
