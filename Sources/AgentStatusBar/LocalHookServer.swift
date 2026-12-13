@@ -63,10 +63,18 @@ final class LocalHookServer: @unchecked Sendable {
         let headerPart = String(raw[..<headerEnd.lowerBound])
         let bodyPart = String(raw[headerEnd.upperBound...])
 
-        guard let firstLine = headerPart.split(separator: "\r\n").first else { return }
+        let lines = headerPart.split(separator: "\r\n")
+        guard let firstLine = lines.first else { return }
         let tokens = firstLine.split(separator: " ")
         guard tokens.count >= 2 else { return }
         let path = String(tokens[1])
+
+        var headerEventName: String?
+        for line in lines.dropFirst() {
+            if line.lowercased().hasPrefix("x-hook-event:") {
+                headerEventName = line.split(separator: ":", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces)
+            }
+        }
 
         let provider: AgentProvider
         if path.hasPrefix("/hook/claude") {
@@ -77,12 +85,10 @@ final class LocalHookServer: @unchecked Sendable {
             return
         }
 
-        guard let bodyData = bodyPart.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any] else {
-            return
-        }
+        let json = (bodyPart.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:]
 
-        let eventName = (json["hook_event_name"] as? String)
+        let eventName = headerEventName
+            ?? (json["hook_event_name"] as? String)
             ?? (json["event"] as? String)
             ?? "unknown"
         let sessionID = (json["session_id"] as? String)

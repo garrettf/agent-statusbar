@@ -14,9 +14,10 @@ final class ProviderStore {
 
     private let fetcher = CodexBarQuotaFetcher()
     private var hookServer: LocalHookServer?
-    private var codexTracker: CodexActivityTracker?
+    private var codexTracker: CodexAppServerTracker?
     private var quotaTimer: Timer?
     private var claudeSessionStarts: [String: (startedAt: Date, ownerBundleID: String?)] = [:]
+    private var antigravitySessionStarts: [String: (startedAt: Date, ownerBundleID: String?)] = [:]
 
     init() {
         let now = Date()
@@ -122,9 +123,10 @@ final class ProviderStore {
     }
 
     private func startCodexTracker() {
-        let tracker = CodexActivityTracker { [weak self] newState in
-            guard let self else { return }
-            self.updateRunState(for: .codex, to: newState)
+        let tracker = CodexAppServerTracker { [weak self] newState in
+            Task { @MainActor in
+                self?.updateRunState(for: .codex, to: newState)
+            }
         }
         tracker.start()
         self.codexTracker = tracker
@@ -165,12 +167,27 @@ final class ProviderStore {
             }
 
         case .gemini:
-            // Ready for Antigravity hooks once confirmed & enabled.
             switch event.eventName {
             case "PreInvocation":
-                updateRunState(for: .gemini, to: .running(startedAt: now, ownerBundleID: frontmostBundleID))
+                if antigravitySessionStarts[event.sessionID] == nil {
+                    antigravitySessionStarts[event.sessionID] = (now, frontmostBundleID)
+                }
+                let info = antigravitySessionStarts[event.sessionID]
+                updateRunState(
+                    for: .gemini,
+                    to: .running(startedAt: info?.startedAt ?? now, ownerBundleID: info?.ownerBundleID ?? frontmostBundleID)
+                )
             case "Stop":
-                updateRunState(for: .gemini, to: .finishedUnread(duration: 0, finishedAt: now, ownerBundleID: frontmostBundleID))
+                let info = antigravitySessionStarts.removeValue(forKey: event.sessionID)
+                let duration = info.map { now.timeIntervalSince($0.startedAt) } ?? 0
+                if let owner = info?.ownerBundleID, owner == frontmostBundleID {
+                    updateRunState(for: .gemini, to: .idle)
+                } else {
+                    updateRunState(
+                        for: .gemini,
+                        to: .finishedUnread(duration: duration, finishedAt: now, ownerBundleID: info?.ownerBundleID)
+                    )
+                }
             default:
                 break
             }
@@ -218,6 +235,7 @@ final class ProviderStore {
     }
 
     func markAllRead() {
+        codexTracker?.clearUnread()
         for idx in snapshots.indices {
             if case .finishedUnread = snapshots[idx].runState {
                 snapshots[idx].runState = .idle
