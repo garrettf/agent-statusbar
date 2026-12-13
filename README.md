@@ -39,20 +39,15 @@ Requires macOS 14+ and Swift 6.
    ```
    Once auth is confirmed, you can quit `CodexBar.app` permanently and disable launch-at-login — `agent-statusbar` calls the `codexbar` CLI directly.
 
-2. **Build and install `AgentStatusBar.app`:**
+2. **Build, install `AgentStatusBar.app`, and register lifecycle hooks:**
    ```bash
    ./scripts/install.sh
    ```
-   (Or run from source with `swift run AgentStatusBar [--refresh-interval 90]`.)
-
-3. **Install lifecycle hooks** (for live Claude and Antigravity running/unread status):
-   ```bash
-   ./scripts/install-hooks.sh
-   ```
+   (Or run from source with `swift run AgentStatusBar [--refresh-interval 90]`, and run `./scripts/install-hooks.sh` separately if needed.)
 
 ## Hook Contents
 
-`./scripts/install-hooks.sh` idempotently merges the entries below into your existing configs without overwriting other keys.
+`./scripts/install.sh` (via `./scripts/install-hooks.sh`) idempotently merges the entries below into your existing configs without overwriting other keys.
 
 **Claude (`~/.claude/settings.json`):**
 

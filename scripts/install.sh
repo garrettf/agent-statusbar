@@ -79,6 +79,9 @@ if [[ -x "${LSREGISTER}" ]]; then
   "${LSREGISTER}" -f "${INSTALL_PATH}" >/dev/null 2>&1 || true
 fi
 
+echo "→ Ensuring lifecycle hooks are installed..."
+"${REPO_ROOT}/scripts/install-hooks.sh"
+
 echo "→ Launching ${INSTALL_PATH}..."
 open -n "${INSTALL_PATH}"
 echo "✓ Installed and launched ${INSTALL_PATH}"
