@@ -93,7 +93,9 @@ final class FloatingPanelController {
     private func setupPopoverPanel() {
         let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 404, height: 190), level: Self.activeTopLevel)
         panel.hasShadow = true
-        let rootView = CompactMatrixPopoverView(store: store)
+        let rootView = CompactMatrixPopoverView(store: store) { [weak self] in
+            self?.hidePopover()
+        }
         let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
         panel.contentView = hosting
@@ -142,10 +144,22 @@ final class FloatingPanelController {
 
         case .externalOLED(let screenFrame):
             let drift = DisplayGeometry.oledDriftOffset(step: driftStep)
+            let insetX = 12 + abs(drift.x)
+            let insetY = 6 + abs(drift.y)
             let width = min(targetWidth, screenFrame.width - 32)
-            let x = screenFrame.midX - (width / 2) + drift.x
-            let y = screenFrame.maxY - targetHeight - 6 - drift.y
+            let x = screenFrame.maxX - width - insetX
+            let y = screenFrame.maxY - targetHeight - insetY
             barPanel.setFrame(NSRect(x: x, y: y, width: width, height: targetHeight), display: true)
+        }
+
+        if store.isExternalOLED {
+            if store.shouldShowBarOnExternalOLED() {
+                barPanel.orderFrontRegardless()
+            } else {
+                barPanel.orderOut(nil)
+            }
+        } else {
+            barPanel.orderFrontRegardless()
         }
 
         if store.isPopoverVisible {
@@ -153,14 +167,19 @@ final class FloatingPanelController {
         }
     }
 
-    /// Anchors the popover's right edge flush with `barPanel.frame.maxX`.
+    /// Anchors the popover's right edge flush with `barPanel.frame.maxX` (and top-right on external OLED).
     private func positionPopoverRelativeToBar() {
         guard let barPanel, let popoverPanel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let fitting = popoverHostingView?.fittingSize ?? NSSize(width: 404, height: 186)
         let popSize = NSSize(width: ceil(fitting.width), height: ceil(fitting.height))
 
-        var x = barPanel.frame.maxX - popSize.width
-        x = max(screen.frame.minX + 8, min(x, screen.frame.maxX - popSize.width - 8))
+        let x: CGFloat
+        switch store.displayMode {
+        case .externalOLED(let screenFrame):
+            x = screenFrame.maxX - popSize.width - 12
+        case .notchFlanks:
+            x = max(screen.frame.minX + 8, min(barPanel.frame.maxX - popSize.width, screen.frame.maxX - popSize.width - 8))
+        }
         let y = barPanel.frame.minY - popSize.height - 6
         popoverPanel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: popSize), display: true)
     }
@@ -315,6 +334,12 @@ final class FloatingPanelController {
 
     private func syncBarSizeIfNeeded() {
         guard let barPanel, let fitting = barHostingView?.fittingSize else { return }
+        let shouldBeVisible = !store.isExternalOLED || store.shouldShowBarOnExternalOLED()
+        if shouldBeVisible != barPanel.isVisible {
+            positionPanels()
+            return
+        }
+        guard shouldBeVisible else { return }
         let desiredW = max(1, ceil(fitting.width))
         if abs(barPanel.frame.width - desiredW) > 1 {
             positionPanels()

@@ -8,6 +8,7 @@ struct SessionStartRecord: Codable, Sendable {
 struct PersistedAppState: Codable, Sendable {
     var snapshots: [ProviderSnapshot]
     var lastQuotaSync: Date?
+    var lastActivityDate: Date?
     var claudeSessionStarts: [String: SessionStartRecord]
     var antigravitySessionStarts: [String: SessionStartRecord]
 }

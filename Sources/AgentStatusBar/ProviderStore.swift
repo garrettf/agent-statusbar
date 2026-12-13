@@ -10,8 +10,12 @@ final class ProviderStore {
     var isPopoverVisible: Bool = false
     var isRefreshing: Bool = false
     var lastQuotaSync: Date?
+    var lastActivityDate: Date?
     var lastFetchError: String?
     var refreshIntervalSeconds: TimeInterval
+
+    /// Keep the external OLED bar visible for 5 minutes after the last agent activity finishes.
+    private static let externalOLEDGraceSeconds: TimeInterval = 5 * 60
 
     private let fetcher = CodexBarQuotaFetcher()
     private var hookServer: LocalHookServer?
@@ -31,6 +35,7 @@ final class ProviderStore {
                 byProvider[provider] ?? ProviderSnapshot(provider: provider, fiveHour: nil, weekly: nil, runState: .idle, lastUpdated: now)
             }
             self.lastQuotaSync = restored.lastQuotaSync
+            self.lastActivityDate = restored.lastActivityDate
             self.claudeSessionStarts = restored.claudeSessionStarts
             self.antigravitySessionStarts = restored.antigravitySessionStarts
         } else {
@@ -61,16 +66,24 @@ final class ProviderStore {
         return "\(secs)s"
     }
 
-    /// On built-in notch screens, show all 3 providers.
-    /// On external OLED screens, show only attention-worthy providers (running, unread, or low quota <= 20%),
-    /// or all 3 while the user is actively hovering/peeking.
-    var visibleBarSnapshots: [ProviderSnapshot] {
-        guard isExternalOLED, !isPopoverVisible else { return snapshots }
-        return snapshots.filter { snap in
-            if snap.runState.isAttentionWorthy { return true }
-            if let pct = snap.fiveHour?.remainingPercent, pct <= 20 { return true }
-            return false
+    /// Whether the bar should be visible on an external OLED display right now.
+    /// Stays visible while any agent is running/waiting, while any notification is unacked,
+    /// while any quota is low (<= 20%), while the popover is open, or within 5m of recent activity.
+    func shouldShowBarOnExternalOLED(now: Date = .now) -> Bool {
+        if isPopoverVisible { return true }
+        if snapshots.contains(where: { $0.runState.isAttentionWorthy }) { return true }
+        if snapshots.contains(where: { ($0.fiveHour?.remainingPercent ?? 100) <= 20 }) { return true }
+        if let lastActivityDate, now.timeIntervalSince(lastActivityDate) < Self.externalOLEDGraceSeconds {
+            return true
         }
+        return false
+    }
+
+    /// On built-in notch screens, always show all 3 providers.
+    /// On external OLED screens, show ALL 3 providers whenever the bar is visible, or none when hidden.
+    var visibleBarSnapshots: [ProviderSnapshot] {
+        guard isExternalOLED else { return snapshots }
+        return shouldShowBarOnExternalOLED() ? snapshots : []
     }
 
     func start() {
@@ -260,7 +273,11 @@ final class ProviderStore {
 
     private func updateRunState(for provider: AgentProvider, to state: AgentRunState) {
         guard let idx = snapshots.firstIndex(where: { $0.provider == provider }) else { return }
+        let previous = snapshots[idx].runState
         snapshots[idx].runState = state
+        if state.isAttentionWorthy || previous.isAttentionWorthy {
+            lastActivityDate = Date()
+        }
         persistState()
     }
 
@@ -268,6 +285,7 @@ final class ProviderStore {
         let state = PersistedAppState(
             snapshots: snapshots,
             lastQuotaSync: lastQuotaSync,
+            lastActivityDate: lastActivityDate,
             claudeSessionStarts: claudeSessionStarts,
             antigravitySessionStarts: antigravitySessionStarts
         )
@@ -281,8 +299,11 @@ final class ProviderStore {
         var changed = false
         for idx in snapshots.indices {
             if case .finishedUnread(_, _, let owner) = snapshots[idx].runState {
-                if owner == nil || owner == bundleID {
+                let provider = snapshots[idx].provider
+                let matchesOwner = (owner == bundleID) || (owner == nil && provider.defaultAppBundleIDs.contains(bundleID))
+                if matchesOwner {
                     snapshots[idx].runState = .idle
+                    lastActivityDate = Date()
                     changed = true
                 }
             }
@@ -292,21 +313,37 @@ final class ProviderStore {
 
     func activateOrMarkRead(provider: AgentProvider) {
         guard let idx = snapshots.firstIndex(where: { $0.provider == provider }) else { return }
-        let bundleToActivate: String?
+        var candidateBundleIDs: [String] = []
         switch snapshots[idx].runState {
         case .running(_, let owner), .waitingApproval(_, let owner):
-            bundleToActivate = owner
+            if let owner { candidateBundleIDs.append(owner) }
         case .finishedUnread(_, _, let owner):
-            bundleToActivate = owner
+            if let owner { candidateBundleIDs.append(owner) }
             snapshots[idx].runState = .idle
+            lastActivityDate = Date()
+            if provider == .codex {
+                codexTracker?.clearUnread()
+            }
             persistState()
         case .idle:
-            bundleToActivate = nil
+            break
+        }
+        candidateBundleIDs.append(contentsOf: provider.defaultAppBundleIDs)
+
+        let running = NSWorkspace.shared.runningApplications
+        for bundleID in candidateBundleIDs {
+            if let app = running.first(where: { $0.bundleIdentifier == bundleID }) {
+                app.activate()
+                return
+            }
         }
 
-        if let bundleID = bundleToActivate,
-           let app = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }) {
-            app.activate()
+        // If not running yet, launch the primary default app for this provider.
+        for bundleID in candidateBundleIDs {
+            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                NSWorkspace.shared.openApplication(at: appURL, configuration: NSWorkspace.OpenConfiguration())
+                return
+            }
         }
     }
 

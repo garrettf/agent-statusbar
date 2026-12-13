@@ -4,6 +4,7 @@ import SwiftUI
 /// Finalized Hover Menu Variant 1: Compact Matrix (3-row table anchored under the B3 bar).
 struct CompactMatrixPopoverView: View {
     let store: ProviderStore
+    let onDismiss: () -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
@@ -31,6 +32,7 @@ struct CompactMatrixPopoverView: View {
                     ForEach(store.snapshots) { snap in
                         MatrixRowView(snapshot: snap, now: now) {
                             store.activateOrMarkRead(provider: snap.provider)
+                            onDismiss()
                         }
                     }
                 }

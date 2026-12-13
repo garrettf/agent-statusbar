@@ -73,6 +73,12 @@ echo "→ Installing to ${INSTALL_PATH}..."
 rm -rf "${INSTALL_PATH}"
 mv "${STAGE_APP}" "${INSTALL_PATH}"
 
+echo "→ Refreshing LaunchServices registration..."
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [[ -x "${LSREGISTER}" ]]; then
+  "${LSREGISTER}" -f "${INSTALL_PATH}" >/dev/null 2>&1 || true
+fi
+
 echo "→ Launching ${INSTALL_PATH}..."
-open "${INSTALL_PATH}"
+open -n "${INSTALL_PATH}"
 echo "✓ Installed and launched ${INSTALL_PATH}"

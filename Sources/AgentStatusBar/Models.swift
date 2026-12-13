@@ -22,6 +22,16 @@ enum AgentProvider: String, CaseIterable, Identifiable, Sendable, Codable {
         case .gemini: "Gemini"
         }
     }
+
+    /// Preferred app bundle IDs to focus when clicking this provider row (when no specific
+    /// terminal/owner bundle ID was recorded for the session).
+    var defaultAppBundleIDs: [String] {
+        switch self {
+        case .claude: ["com.anthropic.claudefordesktop", "com.mitchellh.ghostty", "com.googlecode.iterm2", "com.apple.Terminal"]
+        case .codex:  ["com.openai.codex", "com.openai.chat", "com.mitchellh.ghostty"]
+        case .gemini: ["com.google.GeminiMacOS"]
+        }
+    }
 }
 
 struct QuotaWindow: Sendable, Equatable, Codable {
