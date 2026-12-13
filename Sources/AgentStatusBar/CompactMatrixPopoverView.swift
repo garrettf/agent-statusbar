@@ -10,7 +10,7 @@ struct CompactMatrixPopoverView: View {
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
             let now = context.date
             VStack(alignment: .leading, spacing: 8) {
-                // Column headers
+                // Column headers (matched horizontal padding with MatrixRowView)
                 HStack(spacing: 10) {
                     Text("AGENT")
                         .frame(width: 82, alignment: .leading)
@@ -21,6 +21,7 @@ struct CompactMatrixPopoverView: View {
                     Text("STATUS")
                         .frame(width: 66, alignment: .trailing)
                 }
+                .padding(.horizontal, 6)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color.white.opacity(0.45))
 
