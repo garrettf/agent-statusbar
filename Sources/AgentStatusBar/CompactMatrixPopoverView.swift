@@ -5,6 +5,7 @@ import SwiftUI
 struct CompactMatrixPopoverView: View {
     let store: ProviderStore
     let onDismiss: () -> Void
+    var onHideTemporarily: () -> Void = {}
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
@@ -42,8 +43,9 @@ struct CompactMatrixPopoverView: View {
                     .overlay(Color.white.opacity(0.10))
 
                 // Footer
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Text(syncLabel(now: now))
+                        .lineLimit(1)
                         .foregroundStyle(Color.white.opacity(0.45))
                     Spacer()
                     if store.hasUnread {
@@ -66,6 +68,13 @@ struct CompactMatrixPopoverView: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(Color.white.opacity(0.65))
                     .disabled(store.isRefreshing)
+
+                    Button("hide 15s") {
+                        onHideTemporarily()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .help("Hide the status bar for 15 seconds")
 
                     Button("quit") {
                         NSApplication.shared.terminate(nil)

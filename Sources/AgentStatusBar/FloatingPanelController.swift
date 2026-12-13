@@ -24,6 +24,10 @@ private final class TopEdgePanel: NSPanel {
 /// without requiring the app to become active first.
 private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
     var onMouseDown: (() -> Void)?
+    var onHoverChanged: ((Bool) -> Void)? {
+        didSet { updateTrackingAreas() }
+    }
+    private var hoverTrackingArea: NSTrackingArea?
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         true
@@ -36,6 +40,33 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
             super.mouseDown(with: event)
         }
     }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverTrackingArea {
+            removeTrackingArea(hoverTrackingArea)
+            self.hoverTrackingArea = nil
+        }
+        guard onHoverChanged != nil else { return }
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        hoverTrackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onHoverChanged?(true)
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onHoverChanged?(false)
+    }
 }
 
 @MainActor
@@ -47,6 +78,7 @@ final class FloatingPanelController {
     private var driftStep = 0
     private var driftTimer: Timer?
     private var layoutTimer: Timer?
+    private var unhideTimer: Timer?
     private var screenObserver: NSObjectProtocol?
     private var appFocusObserver: NSObjectProtocol?
     private var outsideClickMonitor: Any?
@@ -76,6 +108,7 @@ final class FloatingPanelController {
     func stop() {
         driftTimer?.invalidate()
         layoutTimer?.invalidate()
+        unhideTimer?.invalidate()
         removeOutsideClickMonitor()
         removeMenuBarYieldMonitors()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
@@ -91,6 +124,13 @@ final class FloatingPanelController {
         hosting.onMouseDown = { [weak self] in
             self?.togglePopover()
         }
+        hosting.onHoverChanged = { [weak self] hovered in
+            guard let self else { return }
+            let effective = hovered && !self.isYieldingToMenuBar && (self.barPanel?.isVisible ?? false)
+            if self.store.isBarHovered != effective {
+                self.store.isBarHovered = effective
+            }
+        }
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
         panel.contentView = hosting
         panel.orderFrontRegardless()
@@ -101,9 +141,15 @@ final class FloatingPanelController {
     private func setupPopoverPanel() {
         let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 404, height: 190), level: Self.activeTopLevel)
         panel.hasShadow = true
-        let rootView = CompactMatrixPopoverView(store: store) { [weak self] in
-            self?.hidePopover()
-        }
+        let rootView = CompactMatrixPopoverView(
+            store: store,
+            onDismiss: { [weak self] in
+                self?.hidePopover()
+            },
+            onHideTemporarily: { [weak self] in
+                self?.hideBarTemporarily(for: 15)
+            }
+        )
         let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
         panel.contentView = hosting
@@ -163,11 +209,15 @@ final class FloatingPanelController {
             barPanel.setFrame(NSRect(x: x, y: y, width: width, height: targetHeight), display: true)
         }
 
-        if store.isExternalOLED {
+        if store.isTemporarilyHidden {
+            barPanel.orderOut(nil)
+            if store.isBarHovered { store.isBarHovered = false }
+        } else if store.isExternalOLED {
             if store.shouldShowBarOnExternalOLED() {
                 barPanel.orderFrontRegardless()
             } else {
                 barPanel.orderOut(nil)
+                if store.isBarHovered { store.isBarHovered = false }
             }
         } else {
             barPanel.orderFrontRegardless()
@@ -219,6 +269,19 @@ final class FloatingPanelController {
         removeOutsideClickMonitor()
     }
 
+    private func hideBarTemporarily(for seconds: TimeInterval) {
+        hidePopover()
+        store.hideTemporarily(for: seconds)
+        positionPanels()
+        unhideTimer?.invalidate()
+        unhideTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.store.clearTemporaryHide()
+                self?.positionPanels()
+            }
+        }
+    }
+
     private func installOutsideClickMonitor() {
         removeOutsideClickMonitor()
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
@@ -247,14 +310,31 @@ final class FloatingPanelController {
         removeMenuBarYieldMonitors()
         mouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
             Task { @MainActor in
-                self?.evaluateMenuBarYield()
+                self?.handleMouseMoved()
             }
         }
         localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
             Task { @MainActor in
-                self?.evaluateMenuBarYield()
+                self?.handleMouseMoved()
             }
             return event
+        }
+    }
+
+    private func handleMouseMoved() {
+        evaluateMenuBarYield()
+        evaluateBarHover()
+    }
+
+    private func evaluateBarHover() {
+        let hovered: Bool
+        if let barPanel, barPanel.isVisible, !isYieldingToMenuBar {
+            hovered = barPanel.frame.contains(NSEvent.mouseLocation)
+        } else {
+            hovered = false
+        }
+        if store.isBarHovered != hovered {
+            store.isBarHovered = hovered
         }
     }
 
@@ -345,7 +425,7 @@ final class FloatingPanelController {
 
     private func syncBarSizeIfNeeded() {
         guard let barPanel, let barHostingView else { return }
-        let shouldBeVisible = !store.isExternalOLED || store.shouldShowBarOnExternalOLED()
+        let shouldBeVisible = !store.isTemporarilyHidden && (!store.isExternalOLED || store.shouldShowBarOnExternalOLED())
         if shouldBeVisible != barPanel.isVisible {
             positionPanels()
             return

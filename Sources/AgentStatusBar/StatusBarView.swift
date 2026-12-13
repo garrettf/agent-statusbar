@@ -25,6 +25,10 @@ struct StatusBarView: View {
         }
     }
 
+    private var isDimmedOnExternalOLED: Bool {
+        store.isExternalOLED && !store.isPopoverVisible && !store.isBarHovered
+    }
+
     @ViewBuilder
     private func barContent(now: Date) -> some View {
         let items = store.visibleBarSnapshots
@@ -41,14 +45,14 @@ struct StatusBarView: View {
             .padding(.vertical, 4)
             .background(
                 Capsule()
-                    .fill(Color(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0C / 255.0).opacity(store.isExternalOLED ? 0.90 : 0.85))
+                    .fill(Color(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0C / 255.0).opacity(isDimmedOnExternalOLED ? 0.90 : 0.85))
                     .overlay(
                         Capsule()
-                            .strokeBorder(Color.white.opacity(store.isExternalOLED ? 0.08 : 0.10), lineWidth: 0.75)
+                            .strokeBorder(Color.white.opacity(isDimmedOnExternalOLED ? 0.08 : 0.10), lineWidth: 0.75)
                     )
             )
-            .opacity(store.isExternalOLED && !store.isPopoverVisible ? 0.65 : 1.0)
-            .animation(.easeInOut(duration: 0.15), value: store.isPopoverVisible)
+            .opacity(isDimmedOnExternalOLED ? 0.65 : 1.0)
+            .animation(.easeInOut(duration: 0.15), value: isDimmedOnExternalOLED)
         }
     }
 }

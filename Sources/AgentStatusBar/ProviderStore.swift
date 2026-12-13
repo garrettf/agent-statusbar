@@ -8,6 +8,8 @@ final class ProviderStore {
     var snapshots: [ProviderSnapshot]
     var displayMode: DisplayMode = .externalOLED(screenFrame: .zero)
     var isPopoverVisible: Bool = false
+    var isBarHovered: Bool = false
+    var hiddenUntil: Date?
     var isRefreshing: Bool = false
     var lastQuotaSync: Date?
     var lastActivityDate: Date?
@@ -58,6 +60,19 @@ final class ProviderStore {
     var isExternalOLED: Bool {
         if case .externalOLED = displayMode { return true }
         return false
+    }
+
+    var isTemporarilyHidden: Bool {
+        guard let hiddenUntil else { return false }
+        return Date() < hiddenUntil
+    }
+
+    func hideTemporarily(for seconds: TimeInterval) {
+        hiddenUntil = Date().addingTimeInterval(seconds)
+    }
+
+    func clearTemporaryHide() {
+        hiddenUntil = nil
     }
 
     var hasUnread: Bool {
