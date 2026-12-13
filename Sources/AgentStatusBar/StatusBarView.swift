@@ -4,7 +4,6 @@ import SwiftUI
 /// + inline 5h % & reset (or live ticking runtime when running).
 struct StatusBarView: View {
     let store: ProviderStore
-    let onTap: () -> Void
 
     private var hasRunningAgent: Bool {
         store.snapshots.contains {
@@ -23,10 +22,6 @@ struct StatusBarView: View {
             } else {
                 barContent(now: .now)
             }
-        }
-        .contentShape(Capsule())
-        .onTapGesture {
-            onTap()
         }
     }
 

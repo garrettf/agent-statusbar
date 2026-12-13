@@ -5,8 +5,28 @@ import SwiftUI
 /// allowing the pill to sit at the very top edge of the screen while still staying at
 /// `level = mainMenu - 1` so the auto-hidden menu bar slides down cleanly over it.
 private final class TopEdgePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
+    }
+}
+
+/// Ensures buttons and clicks inside a non-activating `NSPanel` fire on the very first click
+/// without requiring the app to become active first.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    var onMouseDown: (() -> Void)?
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if let onMouseDown {
+            onMouseDown()
+        } else {
+            super.mouseDown(with: event)
+        }
     }
 }
 
@@ -52,10 +72,11 @@ final class FloatingPanelController {
 
     private func setupBarPanel() {
         let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 420, height: 28), level: Self.belowMenuBarLevel)
-        let rootView = StatusBarView(store: store) { [weak self] in
+        let rootView = StatusBarView(store: store)
+        let hosting = FirstMouseHostingView(rootView: rootView)
+        hosting.onMouseDown = { [weak self] in
             self?.togglePopover()
         }
-        let hosting = NSHostingView(rootView: rootView)
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
         panel.contentView = hosting
         panel.orderFrontRegardless()
@@ -67,14 +88,14 @@ final class FloatingPanelController {
         let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 404, height: 190), level: Self.belowMenuBarLevel)
         panel.hasShadow = true
         let rootView = CompactMatrixPopoverView(store: store)
-        let hosting = NSHostingView(rootView: rootView)
+        let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
         panel.contentView = hosting
         self.popoverHostingView = hosting
         self.popoverPanel = panel
     }
 
-    private func makeFloatingPanel(rect: NSRect, level: NSWindow.Level) -> NSPanel {
+    private func makeFloatingPanel(rect: NSRect, level: NSWindow.Level) -> TopEdgePanel {
         let panel = TopEdgePanel(
             contentRect: rect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -87,6 +108,7 @@ final class FloatingPanelController {
         panel.level = level
         panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [
             .canJoinAllSpaces,
             .stationary,
