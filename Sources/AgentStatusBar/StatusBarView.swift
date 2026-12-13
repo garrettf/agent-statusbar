@@ -35,13 +35,14 @@ struct StatusBarView: View {
         if items.isEmpty {
             Color.clear.frame(width: 1, height: 1)
         } else {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ForEach(items) { snap in
                     ProviderClusterView(snapshot: snap, now: now)
                 }
             }
+            .fixedSize()
             .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.vertical, 4)
             .background(
                 Capsule()
                     .fill(Color(red: 0x0B / 255.0, green: 0x0B / 255.0, blue: 0x0C / 255.0).opacity(store.isExternalOLED ? 0.90 : 0.85))
@@ -82,11 +83,13 @@ private struct ProviderClusterView: View {
                     opacity: 0.55
                 )
             }
-            .frame(width: 26)
+            .frame(width: 24)
 
             rightReadout
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
     }
 

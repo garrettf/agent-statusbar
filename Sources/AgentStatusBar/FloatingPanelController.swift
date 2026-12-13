@@ -4,9 +4,11 @@ import SwiftUI
 @MainActor
 final class FloatingPanelController {
     private var barPanel: NSPanel?
+    private var barHostingView: NSHostingView<StatusBarView>?
     private var popoverPanel: NSPanel?
     private var driftStep = 0
     private var driftTimer: Timer?
+    private var layoutTimer: Timer?
     private var closeGraceWorkItem: DispatchWorkItem?
     private var isHoveringBar = false
     private var isHoveringPopover = false
@@ -28,6 +30,7 @@ final class FloatingPanelController {
 
     func stop() {
         driftTimer?.invalidate()
+        layoutTimer?.invalidate()
         closeGraceWorkItem?.cancel()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let appFocusObserver { NSWorkspace.shared.notificationCenter.removeObserver(appFocusObserver) }
@@ -36,12 +39,15 @@ final class FloatingPanelController {
     }
 
     private func setupBarPanel() {
-        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 380, height: 30))
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 420, height: 28))
         let rootView = StatusBarView(store: store) { [weak self] hovering in
             self?.handleBarHover(hovering)
         }
-        panel.contentView = NSHostingView(rootView: rootView)
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = [.minSize, .intrinsicContentSize]
+        panel.contentView = hosting
         panel.orderFrontRegardless()
+        self.barHostingView = hosting
         self.barPanel = panel
     }
 
@@ -82,20 +88,23 @@ final class FloatingPanelController {
         let mode = DisplayGeometry.resolveMode(for: screen)
         store.displayMode = mode
 
+        let fitting = barHostingView?.fittingSize ?? NSSize(width: 420, height: 26)
+        let targetHeight = max(24, ceil(fitting.height))
+        let targetWidth = max(40, ceil(fitting.width))
+
         switch mode {
         case .notchFlanks(_, let right):
-            let width = min(max(right.width - 12, 260), 390)
-            let height = min(right.height, 30)
+            let width = min(targetWidth, right.width - 12)
+            let height = min(right.height, targetHeight)
             let y = right.minY + (right.height - height) / 2
             barPanel.setFrame(NSRect(x: right.minX + 6, y: y, width: width, height: height), display: true)
 
         case .externalOLED(let screenFrame):
             let drift = DisplayGeometry.oledDriftOffset(step: driftStep)
-            let width: CGFloat = 390
-            let height: CGFloat = 28
+            let width = min(targetWidth, screenFrame.width - 32)
             let x = screenFrame.midX - (width / 2) + drift.x
-            let y = screenFrame.maxY - height - 6 - drift.y
-            barPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+            let y = screenFrame.maxY - targetHeight - 6 - drift.y
+            barPanel.setFrame(NSRect(x: x, y: y, width: width, height: targetHeight), display: true)
         }
 
         positionPopoverRelativeToBar()
@@ -188,6 +197,20 @@ final class FloatingPanelController {
                     self.positionPanels()
                 }
             }
+        }
+        // Keep panel frame synced with intrinsic SwiftUI content size as quotas/timers change.
+        layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.syncBarSizeIfNeeded()
+            }
+        }
+    }
+
+    private func syncBarSizeIfNeeded() {
+        guard let barPanel, let fitting = barHostingView?.fittingSize else { return }
+        let desiredW = max(1, ceil(fitting.width))
+        if abs(barPanel.frame.width - desiredW) > 1 {
+            positionPanels()
         }
     }
 }
