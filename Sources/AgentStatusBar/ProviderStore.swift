@@ -24,6 +24,15 @@ final class ProviderStore {
     private var claudeSessionStarts: [String: SessionStartRecord] = [:]
     private var antigravitySessionStarts: [String: SessionStartRecord] = [:]
 
+    /// Demo-only initializer for deterministic screenshot rendering (no disk persistence or network).
+    init(demoSnapshots: [ProviderSnapshot], now: Date = .now) {
+        self.refreshIntervalSeconds = 90
+        self.snapshots = demoSnapshots
+        self.lastQuotaSync = now.addingTimeInterval(-12)
+        self.lastActivityDate = now
+        self.displayMode = .notchFlanks(left: .zero, right: CGRect(x: 0, y: 0, width: 500, height: 32))
+    }
+
     init() {
         self.refreshIntervalSeconds = StatePersistence.loadRefreshInterval()
 

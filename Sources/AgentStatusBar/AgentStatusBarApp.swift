@@ -8,6 +8,14 @@ final class AgentStatusBarApp: NSObject, NSApplicationDelegate {
     private var panelController: FloatingPanelController?
 
     static func main() {
+        let args = CommandLine.arguments
+        if let idx = args.firstIndex(of: "--render-screenshots"), idx + 1 < args.count {
+            let app = NSApplication.shared
+            app.setActivationPolicy(.prohibited)
+            ScreenshotRenderer.render(to: args[idx + 1])
+            return
+        }
+
         let app = NSApplication.shared
         let delegate = AgentStatusBarApp()
         app.delegate = delegate
