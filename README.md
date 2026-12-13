@@ -25,21 +25,34 @@ Minimal macOS floating status widget for Claude, Codex, and Gemini (Antigravity)
 | Codex | `codexbar usage --json --provider codex` | WebSocket over `~/.codex/app-server-control/app-server-control.sock` |
 | Gemini | `codexbar usage --json --provider antigravity` | Command hooks (`~/.gemini/config/hooks.json` → `127.0.0.1:47821/hook/antigravity`) |
 
-Requires macOS 14+, Swift 6, and `codexbar` (`brew install --cask codexbar`; the GUI app does not need to be running).
-
 ## Install
 
-```bash
-./scripts/install.sh
-```
+Requires macOS 14+ and Swift 6.
 
-Or run from source:
+1. **Install and authenticate CodexBar** (used only for its standalone CLI):
+   ```bash
+   brew install --cask codexbar
+   ```
+   Open `CodexBar.app` once to configure provider auth, then verify the CLI works:
+   ```bash
+   codexbar usage
+   ```
+   Once auth is confirmed, you can quit `CodexBar.app` permanently and disable launch-at-login — `agent-statusbar` calls the `codexbar` CLI directly.
 
-```bash
-swift run AgentStatusBar [--refresh-interval 90]
-```
+2. **Build and install `AgentStatusBar.app`:**
+   ```bash
+   ./scripts/install.sh
+   ```
+   (Or run from source with `swift run AgentStatusBar [--refresh-interval 90]`.)
 
-## Hooks
+3. **Install lifecycle hooks** (for live Claude and Antigravity running/unread status):
+   ```bash
+   ./scripts/install-hooks.sh
+   ```
+
+## Hook Contents
+
+`./scripts/install-hooks.sh` idempotently merges the entries below into your existing configs without overwriting other keys.
 
 **Claude (`~/.claude/settings.json`):**
 
@@ -64,12 +77,4 @@ swift run AgentStatusBar [--refresh-interval 90]
     "Stop":          [{ "type": "command", "command": "curl -s --max-time 1 -X POST -H 'Content-Type: application/json' -H 'X-Hook-Event: Stop' --data-binary @- http://127.0.0.1:47821/hook/antigravity >/dev/null 2>&1 || true; printf '{}'", "timeout": 3 }]
   }
 }
-```
-
-## Screenshots
-
-Regenerate `docs/bar.png` and `docs/popover.png` from the live SwiftUI views:
-
-```bash
-swift run AgentStatusBar --render-screenshots docs
 ```
