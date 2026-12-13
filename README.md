@@ -3,11 +3,11 @@
 Minimal macOS floating status widget for Claude, Codex, and Gemini (Antigravity). Sits in the MacBook Pro notch flank when the menu bar is hidden, or top-right on external OLED displays.
 
 <p align="center">
-  <img src="docs/bar.png" alt="compact status bar" width="460" />
+  <img src="docs/bar.png" alt="compact status bar" width="380" />
 </p>
 
 <p align="center">
-  <img src="docs/popover.png" alt="compact matrix popover" width="440" />
+  <img src="docs/popover.png" alt="compact matrix popover" width="420" />
 </p>
 
 ## Behavior

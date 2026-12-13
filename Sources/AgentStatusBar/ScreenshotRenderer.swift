@@ -56,7 +56,7 @@ enum ScreenshotRenderer {
 
     private static func savePNG<V: View>(view: V, to url: URL) {
         let renderer = ImageRenderer(content: view)
-        renderer.scale = 2.0
+        renderer.scale = 4.0
         guard let cgImage = renderer.cgImage else { return }
         let rep = NSBitmapImageRep(cgImage: cgImage)
         guard let png = rep.representation(using: .png, properties: [:]) else { return }
