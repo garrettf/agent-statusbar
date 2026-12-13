@@ -60,8 +60,13 @@ private struct ProviderClusterView: View {
     var body: some View {
         HStack(spacing: 5) {
             ZStack(alignment: .topTrailing) {
-                ProviderIconView(provider: snapshot.provider, size: 13)
-                    .frame(width: 14, height: 14)
+                if case .finishedUnread = snapshot.runState {
+                    PulsingProviderIcon(provider: snapshot.provider, size: 13)
+                        .frame(width: 14, height: 14)
+                } else {
+                    ProviderIconView(provider: snapshot.provider, size: 13)
+                        .frame(width: 14, height: 14)
+                }
 
                 statusDot
                     .offset(x: 2, y: -2)
@@ -155,6 +160,24 @@ private struct MiniQuotaBar: View {
             }
         }
         .frame(height: 3)
+    }
+}
+
+private struct PulsingProviderIcon: View {
+    let provider: AgentProvider
+    let size: CGFloat
+    @State private var glowing = false
+
+    var body: some View {
+        ProviderIconView(provider: provider, size: size)
+            .scaleEffect(glowing ? 1.16 : 0.88)
+            .opacity(glowing ? 1.0 : 0.42)
+            .shadow(color: provider.brandColor.opacity(glowing ? 0.85 : 0.0), radius: glowing ? 4 : 0)
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.75).repeatForever(autoreverses: true)) {
+                    glowing = true
+                }
+            }
     }
 }
 

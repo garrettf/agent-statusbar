@@ -9,7 +9,7 @@ struct HookEvent: Sendable {
 }
 
 /// Lightweight loopback HTTP listener (`127.0.0.1:47821`) receiving Claude Code HTTP hooks
-/// (and ready for Antigravity hooks once enabled).
+/// and Antigravity command hooks. Properly buffers multi-packet HTTP POST bodies.
 final class LocalHookServer: @unchecked Sendable {
     static let defaultPort: UInt16 = 47_821
 
@@ -46,16 +46,48 @@ final class LocalHookServer: @unchecked Sendable {
 
     private func handle(connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, _, _ in
-            defer {
+        receiveHTTP(on: connection, buffer: Data())
+    }
+
+    private func receiveHTTP(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            var acc = buffer
+            if let data { acc.append(data) }
+
+            let headerDelimiter = Data("\r\n\r\n".utf8)
+            var ready = isComplete || error != nil
+            if let range = acc.range(of: headerDelimiter) {
+                let headerStr = String(data: acc[..<range.lowerBound], encoding: .utf8) ?? ""
+                let expectedLen = self.parseContentLength(headerStr)
+                let bodyLen = acc.count - range.upperBound
+                if bodyLen >= expectedLen {
+                    ready = true
+                }
+            }
+
+            if ready {
+                if let raw = String(data: acc, encoding: .utf8) {
+                    self.parseHTTPRequest(raw)
+                }
                 let response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
-                connection.send(content: response.data(using: .utf8), completion: .contentProcessed { _ in
+                connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in
                     connection.cancel()
                 })
+            } else {
+                self.receiveHTTP(on: connection, buffer: acc)
             }
-            guard let self, let data, let raw = String(data: data, encoding: .utf8) else { return }
-            self.parseHTTPRequest(raw)
         }
+    }
+
+    private func parseContentLength(_ headers: String) -> Int {
+        for line in headers.split(separator: "\r\n") {
+            if line.lowercased().hasPrefix("content-length:") {
+                let val = line.split(separator: ":", maxSplits: 1).last?.trimmingCharacters(in: .whitespaces) ?? "0"
+                return Int(val) ?? 0
+            }
+        }
+        return 0
     }
 
     private func parseHTTPRequest(_ raw: String) {

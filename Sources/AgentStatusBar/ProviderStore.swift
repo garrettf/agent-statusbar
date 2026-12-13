@@ -194,6 +194,16 @@ final class ProviderStore {
             case "UserPromptSubmit":
                 claudeSessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
                 updateRunState(for: .claude, to: .running(startedAt: now, ownerBundleID: frontmostBundleID))
+            case "PreToolUse":
+                // Catch mid-turn Claude sessions (e.g. after app restart or long-running tool chains).
+                if claudeSessionStarts[event.sessionID] == nil {
+                    claudeSessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
+                }
+                let info = claudeSessionStarts[event.sessionID]
+                updateRunState(
+                    for: .claude,
+                    to: .running(startedAt: info?.startedAt ?? now, ownerBundleID: info?.ownerBundleID ?? frontmostBundleID)
+                )
             case "Notification":
                 let info = claudeSessionStarts[event.sessionID]
                 updateRunState(
