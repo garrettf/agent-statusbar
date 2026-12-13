@@ -42,10 +42,14 @@ final class FloatingPanelController {
     private var screenObserver: NSObjectProtocol?
     private var appFocusObserver: NSObjectProtocol?
     private var outsideClickMonitor: Any?
+    private var mouseMoveMonitor: Any?
+    private var localMouseMoveMonitor: Any?
+    private var isYieldingToMenuBar = false
     private let store: ProviderStore
 
-    /// Strictly below the macOS menu bar (`mainMenu` = 24), above normal app windows (`0`).
-    /// When the menu bar is shown, it renders cleanly over this panel and intercepts clicks.
+    /// Above the invisible `MenuBarAgent` tracking strip (`25`) when the menu bar is hidden so clicks work.
+    private static let activeTopLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    /// Strictly below the macOS menu bar (`24`) when the user triggers the menu bar at the top edge.
     private static let belowMenuBarLevel = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
 
     init(store: ProviderStore) {
@@ -57,6 +61,7 @@ final class FloatingPanelController {
         setupPopoverPanel()
         positionPanels()
         observeSystemEvents()
+        installMenuBarYieldMonitors()
         startTimers()
     }
 
@@ -64,6 +69,7 @@ final class FloatingPanelController {
         driftTimer?.invalidate()
         layoutTimer?.invalidate()
         removeOutsideClickMonitor()
+        removeMenuBarYieldMonitors()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let appFocusObserver { NSWorkspace.shared.notificationCenter.removeObserver(appFocusObserver) }
         popoverPanel?.close()
@@ -71,7 +77,7 @@ final class FloatingPanelController {
     }
 
     private func setupBarPanel() {
-        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 420, height: 28), level: Self.belowMenuBarLevel)
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 420, height: 28), level: Self.activeTopLevel)
         let rootView = StatusBarView(store: store)
         let hosting = FirstMouseHostingView(rootView: rootView)
         hosting.onMouseDown = { [weak self] in
@@ -85,7 +91,7 @@ final class FloatingPanelController {
     }
 
     private func setupPopoverPanel() {
-        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 404, height: 190), level: Self.belowMenuBarLevel)
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 404, height: 190), level: Self.activeTopLevel)
         panel.hasShadow = true
         let rootView = CompactMatrixPopoverView(store: store)
         let hosting = FirstMouseHostingView(rootView: rootView)
@@ -202,6 +208,66 @@ final class FloatingPanelController {
         if let outsideClickMonitor {
             NSEvent.removeMonitor(outsideClickMonitor)
             self.outsideClickMonitor = nil
+        }
+    }
+
+    // MARK: - Dynamic Yield to Auto-Hide Menu Bar
+
+    private func installMenuBarYieldMonitors() {
+        removeMenuBarYieldMonitors()
+        mouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            Task { @MainActor in
+                self?.evaluateMenuBarYield()
+            }
+        }
+        localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            Task { @MainActor in
+                self?.evaluateMenuBarYield()
+            }
+            return event
+        }
+    }
+
+    private func removeMenuBarYieldMonitors() {
+        if let mouseMoveMonitor {
+            NSEvent.removeMonitor(mouseMoveMonitor)
+            self.mouseMoveMonitor = nil
+        }
+        if let localMouseMoveMonitor {
+            NSEvent.removeMonitor(localMouseMoveMonitor)
+            self.localMouseMoveMonitor = nil
+        }
+    }
+
+    /// Yields immediately below the menu bar (`level = 23`, `ignoresMouseEvents = true`) when the
+    /// cursor hits the top 2pt edge that triggers macOS's auto-hide menu bar; restores `level = 26`
+    /// once the cursor drops back below the menu bar strip.
+    private func evaluateMenuBarYield() {
+        guard let barPanel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let mouseY = NSEvent.mouseLocation.y
+        let topEdge = screen.frame.maxY
+        let menuBarStripHeight: CGFloat = {
+            if case .notchFlanks(_, let right) = store.displayMode {
+                return max(right.height, 34)
+            }
+            return 34
+        }()
+
+        if !isYieldingToMenuBar {
+            if mouseY >= topEdge - 2 {
+                isYieldingToMenuBar = true
+                barPanel.level = Self.belowMenuBarLevel
+                barPanel.ignoresMouseEvents = true
+                if store.isPopoverVisible {
+                    hidePopover()
+                }
+            }
+        } else {
+            if mouseY < topEdge - menuBarStripHeight - 8 {
+                isYieldingToMenuBar = false
+                barPanel.level = Self.activeTopLevel
+                barPanel.ignoresMouseEvents = false
+            }
         }
     }
 
