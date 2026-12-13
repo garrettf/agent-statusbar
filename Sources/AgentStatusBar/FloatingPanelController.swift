@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+/// Custom `NSPanel` that bypasses AppKit's automatic downward clamping below the menu bar,
+/// allowing the pill to sit at the very top edge of the screen while still staying at
+/// `level = mainMenu - 1` so the auto-hidden menu bar slides down cleanly over it.
+private final class TopEdgePanel: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+}
+
 @MainActor
 final class FloatingPanelController {
     private var barPanel: NSPanel?
@@ -66,7 +75,7 @@ final class FloatingPanelController {
     }
 
     private func makeFloatingPanel(rect: NSRect, level: NSWindow.Level) -> NSPanel {
-        let panel = NSPanel(
+        let panel = TopEdgePanel(
             contentRect: rect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
