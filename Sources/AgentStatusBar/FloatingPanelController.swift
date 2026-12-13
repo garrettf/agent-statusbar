@@ -83,7 +83,9 @@ final class FloatingPanelController {
         hosting.onMouseDown = { [weak self] in
             self?.togglePopover()
         }
-        hosting.sizingOptions = [.minSize, .intrinsicContentSize]
+        // Let `positionPanels()` own the frame so widening text expands leftward from the
+        // right edge instead of auto-growing rightward past `screen.frame.maxX`.
+        hosting.sizingOptions = []
         panel.contentView = hosting
         panel.orderFrontRegardless()
         self.barHostingView = hosting
@@ -131,6 +133,7 @@ final class FloatingPanelController {
         let mode = DisplayGeometry.resolveMode(for: screen)
         store.displayMode = mode
 
+        barHostingView?.layoutSubtreeIfNeeded()
         let fitting = barHostingView?.fittingSize ?? NSSize(width: 420, height: 26)
         let targetHeight = max(24, ceil(fitting.height))
         let targetWidth = max(40, ceil(fitting.width))
@@ -333,15 +336,23 @@ final class FloatingPanelController {
     }
 
     private func syncBarSizeIfNeeded() {
-        guard let barPanel, let fitting = barHostingView?.fittingSize else { return }
+        guard let barPanel, let barHostingView else { return }
         let shouldBeVisible = !store.isExternalOLED || store.shouldShowBarOnExternalOLED()
         if shouldBeVisible != barPanel.isVisible {
             positionPanels()
             return
         }
         guard shouldBeVisible else { return }
-        let desiredW = max(1, ceil(fitting.width))
-        if abs(barPanel.frame.width - desiredW) > 1 {
+
+        barHostingView.layoutSubtreeIfNeeded()
+        let desiredW = max(40, ceil(barHostingView.fittingSize.width))
+        let widthChanged = abs(barPanel.frame.width - desiredW) > 1
+        var edgeDrifted = false
+        if case .externalOLED(let screenFrame) = store.displayMode {
+            let expectedMaxX = screenFrame.maxX - (12 + abs(DisplayGeometry.oledDriftOffset(step: driftStep).x))
+            edgeDrifted = abs(barPanel.frame.maxX - expectedMaxX) > 1
+        }
+        if widthChanged || edgeDrifted {
             positionPanels()
         }
     }
