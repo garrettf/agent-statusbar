@@ -1,66 +1,47 @@
 # agent-statusbar
 
-Minimal macOS floating status widget for **Claude**, **Codex**, and **Gemini** (Antigravity) — built for hidden menu bars, MacBook Pro notch flanks, and external OLED displays.
+Minimal macOS floating status widget for Claude, Codex, and Gemini (Antigravity). Sits in the MacBook Pro notch flank when the menu bar is hidden, or top-right on external OLED displays.
 
 <p align="center">
-  <img src="docs/bar.png" alt="agent-statusbar compact bar" width="460" />
+  <img src="docs/bar.png" alt="compact status bar" width="460" />
 </p>
 
 <p align="center">
-  <img src="docs/popover.png" alt="agent-statusbar Compact Matrix popover" width="440" />
+  <img src="docs/popover.png" alt="compact matrix popover" width="440" />
 </p>
 
-## Features
+## Behavior
 
-- **Notch-flank native (no menu bar required):** parks a borderless, non-activating `NSPanel` inside `NSScreen.auxiliaryTopRightArea`. Dynamically yields below the menu bar (`mainMenu - 1`) the instant your cursor hits the top 2pt edge so revealing the macOS menu bar is never blocked.
-- **External OLED hygiene:** anchors top-right, dims to 65% opacity, drifts inward ±6pt every 2.5m, stays visible while any agent is running, any response is unacked, any quota is ≤ 20%, or within a **5-minute grace window** after recent activity — then hides completely (0 pixels lit).
-- **At-a-glance quotas + live status:**
-  - Brand-colored vector marks + dual hairline bars (top = 5h window, bottom = weekly window; shifts to amber ≤ 40% and red ≤ 20%).
-  - Live ticking runtime (`1:42`) when an agent is running; inline 5h % + reset countdown when idle.
-  - Whole-icon pulse + sky-blue dot when a response finishes while you're in another app; clears automatically when you focus that app (or click the row in the popover).
-  - Subagent-aware for Codex: Claude-invoked `codex_thread_bridge` subagents show active runtime without triggering an unread alert on completion.
-- **Click-to-open Compact Matrix popover:** full 5h + weekly breakdown, click any row to focus its app (`Claude`, `ChatGPT/Codex`, `Gemini/Antigravity`, or owning terminal), cycle refresh interval (`30s` / `60s` / `90s` / `2m` / `5m`), manual refresh, and quit.
-- **Restart-persistent:** atomically persists quotas, active session start times, and unacked state to `~/Library/Application Support/agent-statusbar/state.json`.
+- **Built-in display:** floats in `NSScreen.auxiliaryTopRightArea` without a menu bar. Drops below the menu bar (`mainMenu - 1`) when the cursor hits the top 2pt edge so auto-hide menu bars stay unobstructed.
+- **External OLED:** anchored top-right, 65% opacity, drifts ±6pt every 2.5m. Visible while any agent is active, unacked, ≤ 20% quota, or within 5m of recent activity; hidden otherwise.
+- **Status indicators:** dual bars (5h top, weekly bottom; amber ≤ 40%, red ≤ 20%), live runtime while running, pulsing icon + dot when finished while unfocused, clears on app focus. Codex subagents (`codex_thread_bridge`) show runtime without triggering unread alerts.
+- **Popover (click):** 5h/weekly quotas with reset timers, click a row to focus its app, configurable refresh interval (`30s`–`5m`). State persists across restarts in `~/Library/Application Support/agent-statusbar/state.json`.
 
-## How It Works
+## Data Sources
 
-| Provider | Quotas (5h + Weekly) | Live Running / Unread Status |
+| Provider | Quotas | Live Status |
 | :--- | :--- | :--- |
-| **Claude** | `codexbar usage --json --provider claude` | Native HTTP hooks (`~/.claude/settings.json` → `127.0.0.1:47821/hook/claude`) |
-| **Codex** | `codexbar usage --json --provider codex` | Direct RFC 6455 WebSocket over `~/.codex/app-server-control/app-server-control.sock` |
-| **Gemini** | `codexbar usage --json --provider antigravity` | Lifecycle hooks (`~/.gemini/config/hooks.json` → `127.0.0.1:47821/hook/antigravity`) |
+| Claude | `codexbar usage --json --provider claude` | HTTP hooks (`~/.claude/settings.json` → `127.0.0.1:47821/hook/claude`) |
+| Codex | `codexbar usage --json --provider codex` | WebSocket over `~/.codex/app-server-control/app-server-control.sock` |
+| Gemini | `codexbar usage --json --provider antigravity` | Command hooks (`~/.gemini/config/hooks.json` → `127.0.0.1:47821/hook/antigravity`) |
 
-Quotas are polled in parallel per provider via the standalone `codexbar` CLI (`CodexBar.app` does not need to be running).
+Requires macOS 14+, Swift 6, and `codexbar` (`brew install --cask codexbar`; the GUI app does not need to be running).
 
-## Requirements
-
-- macOS 14+ (Sonoma or later) & Swift 6
-- [CodexBar](https://github.com/steipete/CodexBar) CLI installed and authenticated:
-  ```bash
-  brew install --cask codexbar
-  ```
-
-## Build & Install
-
-Build, bundle, ad-hoc sign, install into `/Applications/AgentStatusBar.app`, and relaunch:
+## Install
 
 ```bash
 ./scripts/install.sh
 ```
 
-Or run directly during development:
+Or run from source:
 
 ```bash
-swift run AgentStatusBar
-# Optional refresh interval override (seconds)
-swift run AgentStatusBar --refresh-interval 45
+swift run AgentStatusBar [--refresh-interval 90]
 ```
 
-## Hook Setup
+## Hooks
 
-### Claude Code (`~/.claude/settings.json`)
-
-Add non-blocking HTTP hooks (`UserPromptSubmit`, `PreToolUse`, `Stop`, `Notification`, `SessionEnd`) pointing at `http://127.0.0.1:47821/hook/claude`:
+**Claude (`~/.claude/settings.json`):**
 
 ```json
 {
@@ -74,30 +55,20 @@ Add non-blocking HTTP hooks (`UserPromptSubmit`, `PreToolUse`, `Stop`, `Notifica
 }
 ```
 
-### Antigravity / Gemini (`~/.gemini/config/hooks.json`)
+**Antigravity (`~/.gemini/config/hooks.json`):**
 
 ```json
 {
   "agent-statusbar": {
-    "PreInvocation": [
-      {
-        "type": "command",
-        "command": "curl -s --max-time 1 -X POST -H 'Content-Type: application/json' -H 'X-Hook-Event: PreInvocation' --data-binary @- http://127.0.0.1:47821/hook/antigravity >/dev/null 2>&1 || true; printf '{}'",
-        "timeout": 3
-      }
-    ],
-    "Stop": [
-      {
-        "type": "command",
-        "command": "curl -s --max-time 1 -X POST -H 'Content-Type: application/json' -H 'X-Hook-Event: Stop' --data-binary @- http://127.0.0.1:47821/hook/antigravity >/dev/null 2>&1 || true; printf '{}'",
-        "timeout": 3
-      }
-    ]
+    "PreInvocation": [{ "type": "command", "command": "curl -s --max-time 1 -X POST -H 'Content-Type: application/json' -H 'X-Hook-Event: PreInvocation' --data-binary @- http://127.0.0.1:47821/hook/antigravity >/dev/null 2>&1 || true; printf '{}'", "timeout": 3 }],
+    "Stop":          [{ "type": "command", "command": "curl -s --max-time 1 -X POST -H 'Content-Type: application/json' -H 'X-Hook-Event: Stop' --data-binary @- http://127.0.0.1:47821/hook/antigravity >/dev/null 2>&1 || true; printf '{}'", "timeout": 3 }]
   }
 }
 ```
 
-## Regenerating Screenshots
+## Screenshots
+
+Regenerate `docs/bar.png` and `docs/popover.png` from the live SwiftUI views:
 
 ```bash
 swift run AgentStatusBar --render-screenshots docs
