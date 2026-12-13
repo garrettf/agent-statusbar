@@ -5,10 +5,18 @@ import SwiftUI
 /// allowing the pill to sit at the very top edge of the screen while still staying at
 /// `level = mainMenu - 1` so the auto-hidden menu bar slides down cleanly over it.
 private final class TopEdgePanel: NSPanel {
+    /// When set (e.g. external OLED top-right mode), keeps `frame.maxX` pinned to this X coordinate
+    /// even when `NSHostingView` auto-resizes the panel's width.
+    var anchorRightX: CGFloat?
+
     override var canBecomeKey: Bool { true }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
-        frameRect
+        var rect = frameRect
+        if let anchorRightX {
+            rect.origin.x = anchorRightX - rect.width
+        }
+        return rect
     }
 }
 
@@ -32,9 +40,9 @@ private final class FirstMouseHostingView<Content: View>: NSHostingView<Content>
 
 @MainActor
 final class FloatingPanelController {
-    private var barPanel: NSPanel?
+    private var barPanel: TopEdgePanel?
     private var barHostingView: NSHostingView<StatusBarView>?
-    private var popoverPanel: NSPanel?
+    private var popoverPanel: TopEdgePanel?
     private var popoverHostingView: NSHostingView<CompactMatrixPopoverView>?
     private var driftStep = 0
     private var driftTimer: Timer?
@@ -83,9 +91,7 @@ final class FloatingPanelController {
         hosting.onMouseDown = { [weak self] in
             self?.togglePopover()
         }
-        // Let `positionPanels()` own the frame so widening text expands leftward from the
-        // right edge instead of auto-growing rightward past `screen.frame.maxX`.
-        hosting.sizingOptions = []
+        hosting.sizingOptions = [.minSize, .intrinsicContentSize]
         panel.contentView = hosting
         panel.orderFrontRegardless()
         self.barHostingView = hosting
@@ -133,13 +139,13 @@ final class FloatingPanelController {
         let mode = DisplayGeometry.resolveMode(for: screen)
         store.displayMode = mode
 
-        barHostingView?.layoutSubtreeIfNeeded()
         let fitting = barHostingView?.fittingSize ?? NSSize(width: 420, height: 26)
         let targetHeight = max(24, ceil(fitting.height))
         let targetWidth = max(40, ceil(fitting.width))
 
         switch mode {
         case .notchFlanks(_, let right):
+            barPanel.anchorRightX = nil
             let width = min(targetWidth, right.width - 12)
             let height = min(right.height, targetHeight)
             let y = right.minY + (right.height - height) / 2
@@ -149,8 +155,10 @@ final class FloatingPanelController {
             let drift = DisplayGeometry.oledDriftOffset(step: driftStep)
             let insetX = 12 + abs(drift.x)
             let insetY = 6 + abs(drift.y)
+            let rightEdge = screenFrame.maxX - insetX
+            barPanel.anchorRightX = rightEdge
             let width = min(targetWidth, screenFrame.width - 32)
-            let x = screenFrame.maxX - width - insetX
+            let x = rightEdge - width
             let y = screenFrame.maxY - targetHeight - insetY
             barPanel.setFrame(NSRect(x: x, y: y, width: width, height: targetHeight), display: true)
         }
@@ -344,7 +352,6 @@ final class FloatingPanelController {
         }
         guard shouldBeVisible else { return }
 
-        barHostingView.layoutSubtreeIfNeeded()
         let desiredW = max(40, ceil(barHostingView.fittingSize.width))
         let widthChanged = abs(barPanel.frame.width - desiredW) > 1
         var edgeDrifted = false
