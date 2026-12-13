@@ -4,7 +4,7 @@ import SwiftUI
 /// + inline 5h % & reset (or live ticking runtime when running).
 struct StatusBarView: View {
     let store: ProviderStore
-    let onHoverChange: (Bool) -> Void
+    let onTap: () -> Void
 
     private var hasRunningAgent: Bool {
         store.snapshots.contains {
@@ -24,8 +24,9 @@ struct StatusBarView: View {
                 barContent(now: .now)
             }
         }
-        .onHover { hovering in
-            onHoverChange(hovering)
+        .contentShape(Capsule())
+        .onTapGesture {
+            onTap()
         }
     }
 

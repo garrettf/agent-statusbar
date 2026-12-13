@@ -4,7 +4,6 @@ import SwiftUI
 /// Finalized Hover Menu Variant 1: Compact Matrix (3-row table anchored under the B3 bar).
 struct CompactMatrixPopoverView: View {
     let store: ProviderStore
-    let onHoverChange: (Bool) -> Void
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1.0)) { context in
@@ -82,11 +81,7 @@ struct CompactMatrixPopoverView: View {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
                             .strokeBorder(Color.white.opacity(0.11), lineWidth: 1)
                     )
-                    .shadow(color: .black.opacity(0.55), radius: 18, y: 10)
             )
-            .onHover { hovering in
-                onHoverChange(hovering)
-            }
         }
     }
 

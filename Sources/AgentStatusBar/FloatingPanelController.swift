@@ -6,15 +6,18 @@ final class FloatingPanelController {
     private var barPanel: NSPanel?
     private var barHostingView: NSHostingView<StatusBarView>?
     private var popoverPanel: NSPanel?
+    private var popoverHostingView: NSHostingView<CompactMatrixPopoverView>?
     private var driftStep = 0
     private var driftTimer: Timer?
     private var layoutTimer: Timer?
-    private var closeGraceWorkItem: DispatchWorkItem?
-    private var isHoveringBar = false
-    private var isHoveringPopover = false
     private var screenObserver: NSObjectProtocol?
     private var appFocusObserver: NSObjectProtocol?
+    private var outsideClickMonitor: Any?
     private let store: ProviderStore
+
+    /// Strictly below the macOS menu bar (`mainMenu` = 24), above normal app windows (`0`).
+    /// When the menu bar is shown, it renders cleanly over this panel and intercepts clicks.
+    private static let belowMenuBarLevel = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue - 1)
 
     init(store: ProviderStore) {
         self.store = store
@@ -25,13 +28,13 @@ final class FloatingPanelController {
         setupPopoverPanel()
         positionPanels()
         observeSystemEvents()
-        startDriftTimer()
+        startTimers()
     }
 
     func stop() {
         driftTimer?.invalidate()
         layoutTimer?.invalidate()
-        closeGraceWorkItem?.cancel()
+        removeOutsideClickMonitor()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let appFocusObserver { NSWorkspace.shared.notificationCenter.removeObserver(appFocusObserver) }
         popoverPanel?.close()
@@ -39,9 +42,9 @@ final class FloatingPanelController {
     }
 
     private func setupBarPanel() {
-        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 420, height: 28))
-        let rootView = StatusBarView(store: store) { [weak self] hovering in
-            self?.handleBarHover(hovering)
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 420, height: 28), level: Self.belowMenuBarLevel)
+        let rootView = StatusBarView(store: store) { [weak self] in
+            self?.togglePopover()
         }
         let hosting = NSHostingView(rootView: rootView)
         hosting.sizingOptions = [.minSize, .intrinsicContentSize]
@@ -52,16 +55,17 @@ final class FloatingPanelController {
     }
 
     private func setupPopoverPanel() {
-        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 428, height: 220))
-        panel.level = .popUpMenu
-        let rootView = CompactMatrixPopoverView(store: store) { [weak self] hovering in
-            self?.handlePopoverHover(hovering)
-        }
-        panel.contentView = NSHostingView(rootView: rootView)
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 404, height: 190), level: Self.belowMenuBarLevel)
+        panel.hasShadow = true
+        let rootView = CompactMatrixPopoverView(store: store)
+        let hosting = NSHostingView(rootView: rootView)
+        hosting.sizingOptions = [.minSize, .intrinsicContentSize]
+        panel.contentView = hosting
+        self.popoverHostingView = hosting
         self.popoverPanel = panel
     }
 
-    private func makeFloatingPanel(rect: NSRect) -> NSPanel {
+    private func makeFloatingPanel(rect: NSRect, level: NSWindow.Level) -> NSPanel {
         let panel = NSPanel(
             contentRect: rect,
             styleMask: [.borderless, .nonactivatingPanel],
@@ -71,7 +75,7 @@ final class FloatingPanelController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.level = .statusBar
+        panel.level = level
         panel.ignoresMouseEvents = false
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [
@@ -107,63 +111,70 @@ final class FloatingPanelController {
             barPanel.setFrame(NSRect(x: x, y: y, width: width, height: targetHeight), display: true)
         }
 
-        positionPopoverRelativeToBar()
+        if store.isPopoverVisible {
+            positionPopoverRelativeToBar()
+        }
     }
 
+    /// Anchors the popover's right edge flush with `barPanel.frame.maxX`.
     private func positionPopoverRelativeToBar() {
         guard let barPanel, let popoverPanel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-        let popSize = NSSize(width: 428, height: 196)
+        let fitting = popoverHostingView?.fittingSize ?? NSSize(width: 404, height: 186)
+        let popSize = NSSize(width: ceil(fitting.width), height: ceil(fitting.height))
+
         var x = barPanel.frame.maxX - popSize.width
         x = max(screen.frame.minX + 8, min(x, screen.frame.maxX - popSize.width - 8))
         let y = barPanel.frame.minY - popSize.height - 6
         popoverPanel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: popSize), display: true)
     }
 
-    // MARK: - Hover Popover Lifecycle
+    // MARK: - Click-to-Toggle Popover
 
-    private func handleBarHover(_ hovering: Bool) {
-        isHoveringBar = hovering
-        if hovering {
-            cancelCloseGrace()
+    private func togglePopover() {
+        if store.isPopoverVisible {
+            hidePopover()
+        } else {
             showPopover()
-        } else {
-            scheduleCloseIfNotHovered()
-        }
-    }
-
-    private func handlePopoverHover(_ hovering: Bool) {
-        isHoveringPopover = hovering
-        if hovering {
-            cancelCloseGrace()
-        } else {
-            scheduleCloseIfNotHovered()
         }
     }
 
     private func showPopover() {
         guard let popoverPanel else { return }
-        positionPopoverRelativeToBar()
         store.isPopoverVisible = true
+        positionPopoverRelativeToBar()
         popoverPanel.orderFrontRegardless()
+        installOutsideClickMonitor()
     }
 
-    private func scheduleCloseIfNotHovered() {
-        cancelCloseGrace()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, !self.isHoveringBar, !self.isHoveringPopover else { return }
-            self.store.isPopoverVisible = false
-            self.popoverPanel?.orderOut(nil)
+    private func hidePopover() {
+        store.isPopoverVisible = false
+        popoverPanel?.orderOut(nil)
+        removeOutsideClickMonitor()
+    }
+
+    private func installOutsideClickMonitor() {
+        removeOutsideClickMonitor()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.store.isPopoverVisible else { return }
+                let mouseLoc = NSEvent.mouseLocation
+                let inBar = self.barPanel?.frame.contains(mouseLoc) ?? false
+                let inPopover = self.popoverPanel?.frame.contains(mouseLoc) ?? false
+                if !inBar && !inPopover {
+                    self.hidePopover()
+                }
+            }
         }
-        closeGraceWorkItem = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
     }
 
-    private func cancelCloseGrace() {
-        closeGraceWorkItem?.cancel()
-        closeGraceWorkItem = nil
+    private func removeOutsideClickMonitor() {
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+            self.outsideClickMonitor = nil
+        }
     }
 
-    // MARK: - System Observers
+    // MARK: - System Observers & Timers
 
     private func observeSystemEvents() {
         screenObserver = NotificationCenter.default.addObserver(
@@ -188,7 +199,7 @@ final class FloatingPanelController {
         }
     }
 
-    private func startDriftTimer() {
+    private func startTimers() {
         driftTimer = Timer.scheduledTimer(withTimeInterval: 150, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -198,7 +209,6 @@ final class FloatingPanelController {
                 }
             }
         }
-        // Keep panel frame synced with intrinsic SwiftUI content size as quotas/timers change.
         layoutTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.syncBarSizeIfNeeded()
