@@ -3,9 +3,13 @@ import SwiftUI
 
 @MainActor
 final class FloatingPanelController {
-    private var panel: NSPanel?
+    private var barPanel: NSPanel?
+    private var popoverPanel: NSPanel?
     private var driftStep = 0
     private var driftTimer: Timer?
+    private var closeGraceWorkItem: DispatchWorkItem?
+    private var isHoveringBar = false
+    private var isHoveringPopover = false
     private var screenObserver: NSObjectProtocol?
     private var appFocusObserver: NSObjectProtocol?
     private let store: ProviderStore
@@ -15,22 +19,45 @@ final class FloatingPanelController {
     }
 
     func start() {
-        setupPanel()
-        positionPanel()
+        setupBarPanel()
+        setupPopoverPanel()
+        positionPanels()
         observeSystemEvents()
         startDriftTimer()
     }
 
     func stop() {
         driftTimer?.invalidate()
+        closeGraceWorkItem?.cancel()
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let appFocusObserver { NSWorkspace.shared.notificationCenter.removeObserver(appFocusObserver) }
-        panel?.close()
+        popoverPanel?.close()
+        barPanel?.close()
     }
 
-    private func setupPanel() {
+    private func setupBarPanel() {
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 380, height: 30))
+        let rootView = StatusBarView(store: store) { [weak self] hovering in
+            self?.handleBarHover(hovering)
+        }
+        panel.contentView = NSHostingView(rootView: rootView)
+        panel.orderFrontRegardless()
+        self.barPanel = panel
+    }
+
+    private func setupPopoverPanel() {
+        let panel = makeFloatingPanel(rect: NSRect(x: 0, y: 0, width: 428, height: 220))
+        panel.level = .popUpMenu
+        let rootView = CompactMatrixPopoverView(store: store) { [weak self] hovering in
+            self?.handlePopoverHover(hovering)
+        }
+        panel.contentView = NSHostingView(rootView: rootView)
+        self.popoverPanel = panel
+    }
+
+    private func makeFloatingPanel(rect: NSRect) -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 32),
+            contentRect: rect,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
@@ -47,39 +74,87 @@ final class FloatingPanelController {
             .ignoresCycle,
             .fullScreenAuxiliary
         ]
-
-        let rootView = PlaceholderStatusView(store: store)
-        panel.contentView = NSHostingView(rootView: rootView)
-        panel.orderFrontRegardless()
-        self.panel = panel
+        return panel
     }
 
-    private func positionPanel() {
-        guard let panel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+    private func positionPanels() {
+        guard let barPanel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let mode = DisplayGeometry.resolveMode(for: screen)
         store.displayMode = mode
 
         switch mode {
         case .notchFlanks(_, let right):
-            // Anchor inside the right notch flank by default; final layout TBD after UI review.
-            let width = min(right.width - 12, 340)
-            let frame = NSRect(
-                x: right.minX + 6,
-                y: right.minY,
-                width: width,
-                height: right.height
-            )
-            panel.setFrame(frame, display: true)
+            let width = min(max(right.width - 12, 260), 390)
+            let height = min(right.height, 30)
+            let y = right.minY + (right.height - height) / 2
+            barPanel.setFrame(NSRect(x: right.minX + 6, y: y, width: width, height: height), display: true)
 
         case .externalOLED(let screenFrame):
             let drift = DisplayGeometry.oledDriftOffset(step: driftStep)
-            let width: CGFloat = 280
+            let width: CGFloat = 390
             let height: CGFloat = 28
             let x = screenFrame.midX - (width / 2) + drift.x
-            let y = screenFrame.maxY - height - 8 - drift.y
-            panel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+            let y = screenFrame.maxY - height - 6 - drift.y
+            barPanel.setFrame(NSRect(x: x, y: y, width: width, height: height), display: true)
+        }
+
+        positionPopoverRelativeToBar()
+    }
+
+    private func positionPopoverRelativeToBar() {
+        guard let barPanel, let popoverPanel, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let popSize = NSSize(width: 428, height: 196)
+        var x = barPanel.frame.maxX - popSize.width
+        x = max(screen.frame.minX + 8, min(x, screen.frame.maxX - popSize.width - 8))
+        let y = barPanel.frame.minY - popSize.height - 6
+        popoverPanel.setFrame(NSRect(origin: NSPoint(x: x, y: y), size: popSize), display: true)
+    }
+
+    // MARK: - Hover Popover Lifecycle
+
+    private func handleBarHover(_ hovering: Bool) {
+        isHoveringBar = hovering
+        if hovering {
+            cancelCloseGrace()
+            showPopover()
+        } else {
+            scheduleCloseIfNotHovered()
         }
     }
+
+    private func handlePopoverHover(_ hovering: Bool) {
+        isHoveringPopover = hovering
+        if hovering {
+            cancelCloseGrace()
+        } else {
+            scheduleCloseIfNotHovered()
+        }
+    }
+
+    private func showPopover() {
+        guard let popoverPanel else { return }
+        positionPopoverRelativeToBar()
+        store.isPopoverVisible = true
+        popoverPanel.orderFrontRegardless()
+    }
+
+    private func scheduleCloseIfNotHovered() {
+        cancelCloseGrace()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.isHoveringBar, !self.isHoveringPopover else { return }
+            self.store.isPopoverVisible = false
+            self.popoverPanel?.orderOut(nil)
+        }
+        closeGraceWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+    }
+
+    private func cancelCloseGrace() {
+        closeGraceWorkItem?.cancel()
+        closeGraceWorkItem = nil
+    }
+
+    // MARK: - System Observers
 
     private func observeSystemEvents() {
         screenObserver = NotificationCenter.default.addObserver(
@@ -88,7 +163,7 @@ final class FloatingPanelController {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                self?.positionPanel()
+                self?.positionPanels()
             }
         }
 
@@ -110,7 +185,7 @@ final class FloatingPanelController {
                 guard let self else { return }
                 if case .externalOLED = self.store.displayMode {
                     self.driftStep += 1
-                    self.positionPanel()
+                    self.positionPanels()
                 }
             }
         }
