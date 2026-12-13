@@ -21,9 +21,9 @@ final class ProviderStore {
 
     private let fetcher = CodexBarQuotaFetcher()
     private var hookServer: LocalHookServer?
-    private var codexTracker: CodexAppServerTracker?
     private var quotaTimer: Timer?
     private var claudeSessionStarts: [String: SessionStartRecord] = [:]
+    private var codexSessionStarts: [String: SessionStartRecord] = [:]
     private var antigravitySessionStarts: [String: SessionStartRecord] = [:]
 
     /// Demo-only initializer for deterministic screenshot rendering (no disk persistence or network).
@@ -48,6 +48,7 @@ final class ProviderStore {
             self.lastQuotaSync = restored.lastQuotaSync
             self.lastActivityDate = restored.lastActivityDate
             self.claudeSessionStarts = restored.claudeSessionStarts
+            self.codexSessionStarts = restored.codexSessionStarts
             self.antigravitySessionStarts = restored.antigravitySessionStarts
         } else {
             let now = Date()
@@ -112,7 +113,6 @@ final class ProviderStore {
 
     func start() {
         startHookServer()
-        startCodexTracker()
         Task { await refreshQuotas() }
         rescheduleQuotaTimer()
     }
@@ -121,7 +121,6 @@ final class ProviderStore {
         persistState()
         quotaTimer?.invalidate()
         hookServer?.stop()
-        codexTracker?.stop()
     }
 
     func cycleRefreshInterval() {
@@ -204,23 +203,6 @@ final class ProviderStore {
         self.hookServer = server
     }
 
-    private func startCodexTracker() {
-        let tracker = CodexAppServerTracker { [weak self] newState in
-            Task { @MainActor in
-                guard let self else { return }
-                // Preserve a persisted unread badge if Codex hydration reports idle on launch.
-                if case .idle = newState,
-                   let current = self.snapshots.first(where: { $0.provider == .codex })?.runState,
-                   case .finishedUnread = current {
-                    return
-                }
-                self.updateRunState(for: .codex, to: newState)
-            }
-        }
-        tracker.start()
-        self.codexTracker = tracker
-    }
-
     private func handleHookEvent(_ event: HookEvent) {
         let now = Date()
         let frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
@@ -291,7 +273,53 @@ final class ProviderStore {
             }
 
         case .codex:
-            break
+            switch event.eventName {
+            case "UserPromptSubmit":
+                codexSessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
+                updateRunState(for: .codex, to: .running(startedAt: now, ownerBundleID: frontmostBundleID))
+            case "PreToolUse":
+                if codexSessionStarts[event.sessionID] == nil {
+                    codexSessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
+                }
+                let info = codexSessionStarts[event.sessionID]
+                updateRunState(
+                    for: .codex,
+                    to: .running(startedAt: info?.startedAt ?? now, ownerBundleID: info?.ownerBundleID ?? frontmostBundleID)
+                )
+            case "PermissionRequest":
+                if codexSessionStarts[event.sessionID] == nil {
+                    codexSessionStarts[event.sessionID] = SessionStartRecord(startedAt: now, ownerBundleID: frontmostBundleID)
+                }
+                let info = codexSessionStarts[event.sessionID]
+                updateRunState(
+                    for: .codex,
+                    to: .waitingApproval(startedAt: info?.startedAt ?? now, ownerBundleID: info?.ownerBundleID ?? frontmostBundleID)
+                )
+            case "Stop":
+                let info = codexSessionStarts.removeValue(forKey: event.sessionID)
+                if let earliest = codexSessionStarts.values.min(by: { $0.startedAt < $1.startedAt }) {
+                    updateRunState(for: .codex, to: .running(startedAt: earliest.startedAt, ownerBundleID: earliest.ownerBundleID))
+                } else {
+                    let duration = info.map { now.timeIntervalSince($0.startedAt) } ?? 0
+                    if let owner = info?.ownerBundleID, owner == frontmostBundleID {
+                        updateRunState(for: .codex, to: .idle)
+                    } else {
+                        updateRunState(
+                            for: .codex,
+                            to: .finishedUnread(duration: duration, finishedAt: now, ownerBundleID: info?.ownerBundleID)
+                        )
+                    }
+                }
+            case "Interrupt", "SessionEnd":
+                codexSessionStarts.removeValue(forKey: event.sessionID)
+                if let earliest = codexSessionStarts.values.min(by: { $0.startedAt < $1.startedAt }) {
+                    updateRunState(for: .codex, to: .running(startedAt: earliest.startedAt, ownerBundleID: earliest.ownerBundleID))
+                } else {
+                    updateRunState(for: .codex, to: .idle)
+                }
+            default:
+                break
+            }
         }
     }
 
@@ -311,6 +339,7 @@ final class ProviderStore {
             lastQuotaSync: lastQuotaSync,
             lastActivityDate: lastActivityDate,
             claudeSessionStarts: claudeSessionStarts,
+            codexSessionStarts: codexSessionStarts,
             antigravitySessionStarts: antigravitySessionStarts
         )
         StatePersistence.saveState(state)
@@ -345,9 +374,6 @@ final class ProviderStore {
             if let owner { candidateBundleIDs.append(owner) }
             snapshots[idx].runState = .idle
             lastActivityDate = Date()
-            if provider == .codex {
-                codexTracker?.clearUnread()
-            }
             persistState()
         case .idle:
             break
@@ -372,7 +398,6 @@ final class ProviderStore {
     }
 
     func markAllRead() {
-        codexTracker?.clearUnread()
         for idx in snapshots.indices {
             if case .finishedUnread = snapshots[idx].runState {
                 snapshots[idx].runState = .idle

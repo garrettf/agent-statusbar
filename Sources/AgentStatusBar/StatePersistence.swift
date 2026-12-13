@@ -10,7 +10,34 @@ struct PersistedAppState: Codable, Sendable {
     var lastQuotaSync: Date?
     var lastActivityDate: Date?
     var claudeSessionStarts: [String: SessionStartRecord]
+    var codexSessionStarts: [String: SessionStartRecord]
     var antigravitySessionStarts: [String: SessionStartRecord]
+
+    init(
+        snapshots: [ProviderSnapshot],
+        lastQuotaSync: Date?,
+        lastActivityDate: Date?,
+        claudeSessionStarts: [String: SessionStartRecord],
+        codexSessionStarts: [String: SessionStartRecord] = [:],
+        antigravitySessionStarts: [String: SessionStartRecord]
+    ) {
+        self.snapshots = snapshots
+        self.lastQuotaSync = lastQuotaSync
+        self.lastActivityDate = lastActivityDate
+        self.claudeSessionStarts = claudeSessionStarts
+        self.codexSessionStarts = codexSessionStarts
+        self.antigravitySessionStarts = antigravitySessionStarts
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        snapshots = try c.decode([ProviderSnapshot].self, forKey: .snapshots)
+        lastQuotaSync = try c.decodeIfPresent(Date.self, forKey: .lastQuotaSync)
+        lastActivityDate = try c.decodeIfPresent(Date.self, forKey: .lastActivityDate)
+        claudeSessionStarts = try c.decodeIfPresent([String: SessionStartRecord].self, forKey: .claudeSessionStarts) ?? [:]
+        codexSessionStarts = try c.decodeIfPresent([String: SessionStartRecord].self, forKey: .codexSessionStarts) ?? [:]
+        antigravitySessionStarts = try c.decodeIfPresent([String: SessionStartRecord].self, forKey: .antigravitySessionStarts) ?? [:]
+    }
 }
 
 enum StatePersistence {
@@ -58,6 +85,7 @@ enum StatePersistence {
         // Prune stale running/waitingApproval states older than 4 hours (e.g., agent crashed without Stop).
         let staleCutoff = now.addingTimeInterval(-4 * 3600)
         state.claudeSessionStarts = state.claudeSessionStarts.filter { $0.value.startedAt > staleCutoff }
+        state.codexSessionStarts = state.codexSessionStarts.filter { $0.value.startedAt > staleCutoff }
         state.antigravitySessionStarts = state.antigravitySessionStarts.filter { $0.value.startedAt > staleCutoff }
         for idx in state.snapshots.indices {
             switch state.snapshots[idx].runState {

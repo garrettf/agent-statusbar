@@ -9,7 +9,7 @@ struct HookEvent: Sendable {
 }
 
 /// Lightweight loopback HTTP listener (`127.0.0.1:47821`) receiving Claude Code HTTP hooks
-/// and Antigravity command hooks. Properly buffers multi-packet HTTP POST bodies.
+/// and Antigravity/Codex command hooks. Properly buffers multi-packet HTTP POST bodies.
 final class LocalHookServer: @unchecked Sendable {
     static let defaultPort: UInt16 = 47_821
 
@@ -111,6 +111,8 @@ final class LocalHookServer: @unchecked Sendable {
         let provider: AgentProvider
         if path.hasPrefix("/hook/claude") {
             provider = .claude
+        } else if path.hasPrefix("/hook/codex") {
+            provider = .codex
         } else if path.hasPrefix("/hook/antigravity") {
             provider = .gemini
         } else {
@@ -124,6 +126,7 @@ final class LocalHookServer: @unchecked Sendable {
             ?? (json["event"] as? String)
             ?? "unknown"
         let sessionID = (json["session_id"] as? String)
+            ?? (json["thread_id"] as? String)
             ?? (json["conversationId"] as? String)
             ?? "default"
         let cwd = (json["cwd"] as? String)

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 CLAUDE_URL = "http://127.0.0.1:47821/hook/claude"
+CODEX_URL = "http://127.0.0.1:47821/hook/codex"
 ANTIGRAVITY_URL = "http://127.0.0.1:47821/hook/antigravity"
 
 def load_json(path: Path) -> dict:
@@ -64,4 +65,34 @@ agy_cfg["agent-statusbar"] = {
 }
 write_json(agy_path, agy_cfg)
 print(f"✓ {agy_path} (agent-statusbar hook block updated)")
+
+# 3. Codex (~/.codex/hooks.json)
+codex_path = Path.home() / ".codex" / "hooks.json"
+codex_cfg = load_json(codex_path)
+codex_hooks = codex_cfg.setdefault("hooks", {})
+
+codex_added = 0
+for event in ("UserPromptSubmit", "PreToolUse", "PermissionRequest", "Stop", "Interrupt", "SessionEnd"):
+    groups = codex_hooks.setdefault(event, [])
+    already_present = any(
+        any(CODEX_URL in str(h.get("command", "")) for h in g.get("hooks", []))
+        for g in groups
+        if isinstance(g, dict)
+    )
+    if not already_present:
+        groups.append({
+            "hooks": [{
+                "type": "command",
+                "command": (
+                    f"curl -s --max-time 1 -X POST -H 'Content-Type: application/json' "
+                    f"-H 'X-Hook-Event: {event}' --data-binary @- {CODEX_URL} "
+                    f">/dev/null 2>&1 || true; printf '{{}}'"
+                ),
+                "timeout": 3,
+            }],
+        })
+        codex_added += 1
+
+write_json(codex_path, codex_cfg)
+print(f"✓ {codex_path} ({codex_added} hook(s) added, existing preserved)")
 PY

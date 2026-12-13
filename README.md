@@ -14,7 +14,7 @@ Minimal macOS floating status widget for Claude, Codex, and Gemini (Antigravity)
 
 - **Built-in display:** floats in `NSScreen.auxiliaryTopRightArea` without a menu bar. Drops below the menu bar (`mainMenu - 1`) when the cursor hits the top 2pt edge so auto-hide menu bars stay unobstructed.
 - **External OLED:** anchored top-right, 65% opacity, drifts ±6pt every 2.5m. Visible while any agent is active, unacked, ≤ 20% quota, or within 5m of recent activity; hidden otherwise.
-- **Status indicators:** dual bars (5h top, weekly bottom; amber ≤ 40%, red ≤ 20%), live runtime while running, pulsing icon + dot when finished while unfocused, clears on app focus. Codex subagents (`codex_thread_bridge`) show runtime without triggering unread alerts.
+- **Status indicators:** dual bars (5h top, weekly bottom; amber ≤ 40%, red ≤ 20%), live runtime while running, pulsing icon + dot when finished while unfocused, clears on app focus.
 - **Popover (click):** 5h/weekly quotas with reset timers, click a row to focus its app, configurable refresh interval (`30s`–`5m`). State persists across restarts in `~/Library/Application Support/agent-statusbar/state.json`.
 
 ## Data Sources
@@ -22,7 +22,7 @@ Minimal macOS floating status widget for Claude, Codex, and Gemini (Antigravity)
 | Provider | Quotas | Live Status |
 | :--- | :--- | :--- |
 | Claude | `codexbar usage --json --provider claude` | HTTP hooks (`~/.claude/settings.json` → `127.0.0.1:47821/hook/claude`) |
-| Codex | `codexbar usage --json --provider codex` | WebSocket over `~/.codex/app-server-control/app-server-control.sock` |
+| Codex | `codexbar usage --json --provider codex` | Command hooks (`~/.codex/hooks.json` → `127.0.0.1:47821/hook/codex`) |
 | Gemini | `codexbar usage --json --provider antigravity` | Command hooks (`~/.gemini/config/hooks.json` → `127.0.0.1:47821/hook/antigravity`) |
 
 ## Install
